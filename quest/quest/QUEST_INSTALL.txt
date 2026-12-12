@@ -1,0 +1,92 @@
+MallVR FOR META QUEST 0.5 - TEST BUILD - HOW TO INSTALL
+=========================================================
+MallVR plays the 1990s Virtuality arcade VR games (Dactyl Nightmare, Pac-Man VR, Zone Hunter, Boxing, Buggy Ball ...) on the
+headset itself: no PC needed to play. Quest 2, Quest 3, Quest 3S, Quest Pro, with UP-TO-DATE system software (Settings > System >
+Software Update). An old system can't start MallVR's VR: the game plays with sound, but you only see the DOSBox screen.
+
+THIS IS A TEST BUILD. NEW IN 0.5: LOST GAMES, 12 lost Virtuality games rebuilt from footage as playable placeholders. ONLINE with PC players needs PC v0.15.0 or newer. Voice chat: step 7. The first Quest players are the
+test: if something goes wrong, that's useful too. Please press REPORT A PROBLEM afterwards (step 6), whether it worked or not.
+Already have an older MallVR? Install 0.5 the same way (step 2), over it: your games and settings stay.
+
+You need: the headset, the Meta Horizon phone app, a PC or Mac with a USB-C DATA cable (once, to install), Wi-Fi.
+Files: MallVR-Quest-0.5.0.apk (the app). MallVR-Quest-0.5.0-source.zip is its source code (GPL); you don't need it to play.
+
+
+1. DEVELOPER MODE (once per headset)
+   Apps from outside the Meta store need Developer Mode. It's free, it's switched on from the phone app, not the headset.
+   a) Make a Meta developer account / organisation: developers.meta.com/horizon (sign in with your Meta account, create an
+      organisation, verify the account as asked; you must be 18+).
+   b) Phone: Meta Horizon app > the headset icon > your headset > Headset settings > Developer mode > ON.
+   c) Restart the headset.
+   Meta's own page: developers.meta.com/vr/documentation/android-apps/enable-developer-mode/ (or search "Meta Quest enable
+   developer mode"). Menu names change with app updates.
+
+2. INSTALL THE APK (SideQuest, the easy way)
+   a) Install SideQuest (sidequestvr.com, "Advanced Installer") on the PC/Mac. Windows may also ask for Meta's ADB driver.
+   b) Plug the headset in with the USB-C cable, put it on: "Allow USB debugging?" -> tick Always allow from this computer -> Allow.
+      SideQuest's top left dot turns green.
+   c) Drag MallVR-Quest-0.5.0.apk onto the SideQuest window (or the "Install APK file from folder" button). Wait for "Success".
+   Command line instead:  adb install -r MallVR-Quest-0.5.0.apk
+
+3. OPEN MALLVR
+   Headset: App Library > top right filter > Unknown Sources > MallVR. It opens as a flat window (the launcher).
+
+4. ALLOW FILE ACCESS (first start)
+   MallVR keeps everything in the "MallVR" folder of the headset storage (games, logs, settings), so it survives reinstalls.
+   Press ALLOW FILE ACCESS, switch "Allow access to manage all files" on for MallVR, then go back.
+   No such screen on your headset? From the PC (headset plugged in):
+      adb shell appops set --uid com.gainesphere.mallvr MANAGE_EXTERNAL_STORAGE allow
+
+5. GET THE GAMES (MallVR ships no game files)
+   Easiest: press GET GAMES and GET each item. MallVR downloads the community's archive.org copies straight onto the headset
+   and unpacks them. Keep the headset awake on Wi-Fi; if a download stops, press GET again and it carries on.
+      Virtuality SU2000 HDD Dump    173 MB   most games
+      Pac-Man VR with music files   126 MB   Pac-Man VR's CD (Pac-Man needs it)
+      SU3000 / 2000E HDD Dump       217 MB   Total Recoil, Zero Hour, Zeneca Migraine
+      Buggy Ball game data           10 MB   Buggy Ball
+   Already have the PC version? Copy its "games" folder over USB instead: with the headset plugged in it appears in Windows
+   Explorer (allow access in the headset) as "Quest ... > Internal shared storage". Put the folder at:
+      Internal shared storage\MallVR\games\
+   (same layout as on the PC: ...\games\VR 2000 Series Disc Image (Simon's)\DAC\DAC.EXE, PACMAN.CUE + PACMAN.BIN, ...)
+   Back in the launcher press CHECK AGAIN: games you have turn green (READY).
+   MallVR also asks once whether to send anonymous PLAY NOTES (which games, how long, frame rate, headset model, whether VR
+   started, crashes; no names, no account). Please say yes for this test build: it tells us what works without you writing
+   anything. Off unless you say yes; the PLAY NOTES button changes it any time.
+
+6. PLAY, AND TELL US WHAT HAPPENED
+   START puts you in the game. Controls are the PC version's Touch layout: trigger = fire / throttle, A = game button
+   (Dactyl: crouch), B = coin / start, sticks = walk and turn, Y held = adjust aim and reach.
+   Back to the launcher: press and keep holding A + B for about a second.
+   The Meta button still opens the headset's own menu (Quit closes the game too).
+
+   Then in the launcher: REPORT A PROBLEM. Write one line (which game, what you saw: black screen? wrong colours? too slow? it
+   worked?), press SEND TO MALLVR. It sends your headset model, its system version, MallVR's version and the logs of your last
+   game. No name, account or location. A copy is saved in the headset's Download folder: if sending fails, post that zip in
+   the MallVR Discord, #bug-reports.
+
+7. PLAY ONLINE (with PC and Quest players)
+   Main screen > ONLINE. Type a name, SAVE NAME. Then:
+      QUICK MATCH  finds a player and starts by itself (ANY GAME, or press the game button to pick one).
+      HOST         opens a game others can join. START when someone joined.  JOIN  joins an open game in the list.
+   Each player shows [PC] or [QUEST]. After a game you're back on ONLINE, still in the group: the host can start the next one.
+   Voice chat: allow the microphone when MallVR asks. In a game, click the LEFT STICK to mute / unmute your mic. On the ONLINE
+   screen, VOICE turns each player up or down or mutes them (only for you). Hosting shares your internet address with the players
+   who join. If joining fails, REPORT A PROBLEM: the report says why.
+
+KNOWN IN 0.5
+   - The LOST GAMES have not been played on a headset by us yet: controls and speed are a first try. Tell us what happened.
+   - Online is brand new: the first matches between Quests and PCs happen with you. Tell us what happened.
+   - If the host switches games in the middle of a game, you go along (the GO / STAY OUT question isn't in the headset yet).
+   - Some home networks (phone hotspots, some providers) can't connect directly yet; your report helps us fix that.
+   - Total Recoil's movies don't play yet (the PC uses ffmpeg; the Quest version needs its own player).
+   - First-run things we're watching for: picture too dark/bright, floor height wrong, slow games. Your report tells us.
+
+TESTER SWITCHES (only if we ask you to)
+   Internal shared storage\MallVR\settings\quest_extra.conf: lines added to every game's DOSBox-X settings, e.g.
+      [cpu]
+      core=dynamic
+
+UNINSTALL
+   SideQuest > Installed apps, or: adb uninstall com.gainesphere.mallvr. Your MallVR folder (games, scores) stays.
+
+MallVR is free software (GNU GPL v2 or later). Credits and licences: the ABOUT button. gainesphere.com/pages/mallvr
