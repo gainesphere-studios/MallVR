@@ -52,8 +52,13 @@
 #include <windows.h>
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
-#else
+#elif !defined(__ANDROID__)
 #include "vpix_compat.h" /* compatibility header for Windows API calls, added by Devil Master */
+#endif
+#if defined(_WIN32) || defined(__ANDROID__)
+/* Windows file names are case-blind: the Linux path helpers from vpix_compat.h are plain pass-throughs here */
+static inline FILE *vpix_fopen(const char *path, const char *mode) { return fopen(path, mode); }
+static inline std::string vpix_resolve(const std::string &p) { return p; }
 #endif
 
 uint8_t *VPIX_Pix3K_Mem(uint32_t phys, uint32_t len);   /* vpix.cpp: host view of the SU3000 PIX2000E board memory */

@@ -40,7 +40,7 @@
 #include "pic.h"
 
 #define WIN32_LEAN_AND_MEAN
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)   /* the Quest build has its own winsock shim */
  #include <winsock2.h>
  #include <ws2tcpip.h>
  #pragma comment(lib, "ws2_32.lib")
@@ -453,7 +453,7 @@ void VPIX_NET_Init(const char *logbase) {
     if (sock == INVALID_SOCKET || bind(sock, (sockaddr *)&me, sizeof(me)) != 0) {
         nl("NET: cannot bind UDP port %d (error %d) - frames will be sent but none received", bind_port, WSAGetLastError());
     } else {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
         DWORD to = 200; setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&to, sizeof(to));
 #else
         /* branch added by Devil Master */
@@ -504,7 +504,7 @@ int VPIX_Udp_Recv(int h, void *buf, size_t cap, char *from, size_t from_cap, int
 }
 
 /* ---- voice chat: microphone capture (winmm waveIn, default recording device) + pod-network send ----------------------- */
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
 #endif
