@@ -1,3 +1,7 @@
+/* DEVIL MASTER'S NOTE:
+   This file was modified by a clanker to create a Raspberry Pi port.
+   If that goes against your beliefs in any way, feel free to do the open source thing and fork it. =:^) */
+
 #include <random>
 /* Buggy Ball (Virtuality SD2000, 1995) - native rebuild. BALL.EXE survives nowhere, so this is a new game loop that uses the
    original assets (MODELS, TEXTURES, SOUNDS) and the game's own plain-text rules (RUNFILES\*.DBS), drawing through the MallVR
@@ -37,8 +41,38 @@ static void bl(const char *fmt, ...) {
 }
 static std::string dir;   /* the game folder (BALL) on the host */
 
+#ifndef _WIN32
+/* Linux: the game asks for files as "RUNFILES\\CARS.DBS" in any letter case. Resolve each path component against the real
+   folder, ignoring case. (needs <dirent.h>, <sys/stat.h>, <strings.h> from vpix_compat.h) */
+static std::string host_path(const std::string &base, const std::string &rel) {
+    std::string cur = base;
+    size_t i = 0;
+    while (i <= rel.size()) {
+        size_t j = rel.find_first_of("\\/", i);
+        if (j == std::string::npos) j = rel.size();
+        const std::string comp = rel.substr(i, j - i);
+        i = j + 1;
+        if (comp.empty()) continue;
+        const std::string direct = cur + "/" + comp;
+        struct stat st;
+        if (stat(direct.c_str(), &st) == 0) { cur = direct; continue; }
+        bool found = false;
+        if (DIR *d = opendir(cur.c_str())) {
+            while (struct dirent *e = readdir(d)) if (!strcasecmp(e->d_name, comp.c_str())) { cur += "/"; cur += e->d_name; found = true; break; }
+            closedir(d);
+        }
+        if (!found) cur = direct;
+    }
+    return cur;
+}
+#endif
+
 static bool read_host(const std::string &rel, std::vector<uint8_t> &out) {
+#ifdef _WIN32
     std::string p = dir + "\\" + rel;
+#else
+    std::string p = host_path(dir, rel);
+#endif
     FILE *f = fopen(p.c_str(), "rb");
     if (!f) return false;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -816,6 +850,11 @@ static void music_play() {
 #ifdef _WIN32
         WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA((d + "\\*.wav").c_str(), &fd);
         if (h != INVALID_HANDLE_VALUE) { do music_files.push_back(d + "\\" + fd.cFileName); while (FindNextFileA(h, &fd)); FindClose(h); }
+#else
+        if (DIR *dp = opendir(d.c_str())) {
+            while (struct dirent *e = readdir(dp)) { const std::string n = e->d_name; if (n.size() > 4 && !strcasecmp(n.c_str() + n.size() - 4, ".wav")) music_files.push_back(d + "/" + n); }
+            closedir(dp);
+        }
 #endif
         std::sort(music_files.begin(), music_files.end());
         bl("music: %zu WAV files in %s", music_files.size(), d.c_str());

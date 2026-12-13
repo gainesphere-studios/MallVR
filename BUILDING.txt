@@ -1,13 +1,20 @@
-MALLVR - SOURCE
-======================
+MALLVR FOR LINUX - SOURCE
+=========================
 A modified DOSBox-X (GNU GPL v2). The Virtuality PIX graphics cards, InsideTrak tracker
 and sound hardware are replaced by high-level emulation: the games' library calls are
 trapped and drawn with OpenGL / OpenVR.
+
+It can also be compiled on Linux (tested on Raspberry Pi). The differences with the
+Windows version are handled through preprocessor directives. The Linux version
+does not support SteamVR or multiplayer, and it does not have a GUI, but it supports
+side-by-side stereoscopic views for homebrew VR systems. Powershell scripts have been
+replaced with bash scripts in the Linux version.
 
   vpix.cpp          port/memory probe for the PIX + Format cards, entry point
   vpix_hle.cpp      hook table loader, PIX/TRK/SND/CD call emulation, scene capture
   vpix_render.cpp   OpenGL renderer, SteamVR output, controller input
   openvr.h          Valve OpenVR SDK header (BSD licence)
+  vpix_compat.h     shims for the Windows API on Linux
   dosbox-x.patch    changes to upstream files (sdlmain.cpp hook-in, project file)
   launcher\         the PowerShell launcher and game table that ship in engine\
 
@@ -19,3 +26,45 @@ BUILD (Windows, Visual Studio 2022 Build Tools)
   4. get the OpenVR SDK (github.com/ValveSoftware/openvr), fix the openvr_api.lib path
      at the top of vpix_render.cpp, and put openvr_api.dll next to the built exe
   5. msbuild vs\dosbox-x.vcxproj /p:Configuration=Release /p:Platform=x64
+
+BUILD (Linux)
+  1. git clone https://github.com/joncampbell123/dosbox-x.git
+     git -C dosbox-x checkout b6abbd5980a885f5f310a4088c59a8688d1b116c
+  2. git -C dosbox-x apply dosbox-x.patch
+  3. copy the .cpp/.h files here into dosbox-x/src/hardware/ and the su2000/ folder to dosbox-x/src/hardware/su2000/
+  4. copy Makefile.am here into dosbox-x/src/hardware/
+  5. copy the content of the bash/ folder into dosbox-x/
+  6. chmod +x dosbox-x/*.sh
+  7. Make sure all necessary packages are installed. If not:
+     sudo apt install build-essential autoconf automake libtool pkg-config \
+     libsdl2-dev libsdl2-net-dev libpng-dev zlib1g-dev libfreetype-dev \
+     libasound2-dev libpcap-dev libslirp-dev libxkbcommon-x11-dev libxrandr-dev
+  8. ./autogen.sh
+  9. ./configure --enable-sdl2 CFLAGS="-O2 -g -fno-strict-aliasing" CXXFLAGS="-O2 -g -fno-strict-aliasing"
+ 10. make -j4 2>&1 | tee build.log
+
+GET GAMES (Linux)
+Assuming:
+1) the file get_games.sh has been correctly copied to dosbox-x/
+2) it has been made executable
+3) your current directory is dosbox-x/
+./get_games.sh              # shows the list, asks which to get (a = all, q = quit)
+./get_games.sh list         # just show the list and what you already have
+./get_games.sh all          # get everything you don't have yet
+./get_games.sh su2000 pacman   # get these items (ids are in the list, this is an example)
+./get_games.sh --force su2000  # get one again even though it's marked as got
+
+PLAY GAMES (Linux)
+Assuming:
+1) the files play_*.sh have been correctly copied to dosbox-x/
+2) they have been made executable
+3) your current directory is dosbox-x/
+
+EXAMPLE WITH PACMAN VR
+./play_pac.sh                 # plays in a window
+VPIX_SBS=full ./play_pac.sh   # plays in side-by-side mode, full
+VPIX_SBS=half ./play_pac.sh   # plays in side-by-side mode, half
+
+The value assignment to the variable VPIX_SBS works in the same way for all games.
+The script you need to call (from the first period onwards) varies depending on the game you want.
+Read the scripts themselves for more variables you can assign at launch and their effect.

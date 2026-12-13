@@ -1,3 +1,7 @@
+/* DEVIL MASTER'S NOTE:
+   This file was modified by a clanker to create a Raspberry Pi port.
+   If that goes against your beliefs in any way, feel free to do the open source thing and fork it. =:^) */
+
 /*
  *  Virtuality SU2000 HLE — live renderer + SteamVR.
  *
@@ -28,15 +32,29 @@
 #include "vpix_net.h"       /* VPIX_Voice_Muted / SetMuted: the in-game menu's MIC line (vpix_menu.h) */
 
 #ifdef _WIN32
-#include <windows.h>
-#include <GL/gl.h>
-#include "openvr.h"
-#pragma comment(lib, "opengl32.lib")
-#ifdef _WIN64
-#pragma comment(lib, "H:/Games/Virtuality/_work/openvr/lib/win64/openvr_api.lib")
-#else   // 32-bit build for 32-bit Windows (build.ps1 -Win32; DevilMaster 10-22: Win10 32-bit PC)
-#pragma comment(lib, "H:/Games/Virtuality/_work/openvr/lib/win32/openvr_api.lib")
+ #include <windows.h>
+ #include <GL/gl.h>
+ #include "openvr.h"
+ #pragma comment(lib, "opengl32.lib")
+ #ifdef _WIN64
+  #pragma comment(lib, "H:/Games/Virtuality/_work/openvr/lib/win64/openvr_api.lib")
+ #else   // 32-bit build for 32-bit Windows (build.ps1 -Win32; DevilMaster 10-22: Win10 32-bit PC)
+  #pragma comment(lib, "H:/Games/Virtuality/_work/openvr/lib/win32/openvr_api.lib")
+ #endif
+#else // added by Devil Master
+ #include "vpix_compat.h"
+ #include <SDL_opengl.h>
 #endif
+
+#ifdef _WIN32
+ #define VPIX_OPENVR 1                                  /* SteamVR only on Windows; Linux builds use the desktop / side-by-side window */
+ #define VPIX_GLPROC(n) wglGetProcAddress(n)
+ typedef RECT VRect;
+#else
+ #define VPIX_GLPROC(n) ((void *)SDL_GL_GetProcAddress(n))
+ struct VRect { long left, top, right, bottom; };
+ static SDL_Window *g_win = NULL;                       /* the renderer's SDL window (Linux) */
+ static bool g_rel = false;                             /* relative mouse mode is on */
 #endif
 
 #include <stdio.h>
@@ -907,7 +925,11 @@ static unsigned masked_gl(Tex *t, uint32_t mask) {
     return id;
 }
 
+#ifdef _WIN32
 static vr::IVRSystem *vrsys = NULL;    /* set when SteamVR starts */
+#else
+static void *vrsys = NULL;             /* no OpenVR on this platform, added by Devil Master */
+#endif
 static void draw_blits(const VPIX_Frame &f, const float proj[16], bool backdrop = false, bool mid = false);
 static void draw_sprites(const VPIX_Frame &f, const float camR[3][3], const float camT[3], int which = 0);
 /* PEARL mid bitmaps (see draw_scene): the highest priority among them, false if none */
@@ -1606,7 +1628,11 @@ static void write_ppm(const char *path, const uint8_t *rgb, int w, int h) {
     FILE *f = fopen(path, "wb"); if (!f) return;
     fprintf(f, "P6\n%d %d\n255\n", w, h); fwrite(rgb, 1, (size_t)w * h * 3, f); fclose(f);
 }
+#ifdef _WIN32
 static bool ref_focus() { DWORD pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &pid); return pid == GetCurrentProcessId(); }
+#else /* added by Devil Master */
+static bool ref_focus() { return true; }
+#endif
 static void draw_ref_view(int ww, int wh) {
     static const std::string log_base = getenv("VPIX_LOG") ? getenv("VPIX_LOG") : "vpix";
     static const bool on = getenv("VPIX_REF") && atoi(getenv("VPIX_REF"));
@@ -1769,6 +1795,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_CLOSE) { ShowWindow(h, SW_MINIMIZE); return 0; }   /* closing is DOSBox-X's job */
     return DefWindowProc(h, m, w, l);
 }
+#endif
 
 static void save_bmp(const char *path, int fw = 0, int fh = 0) {   /* fw > 0: the bound framebuffer object (a VR eye) */
     int w = (fw > 0 ? fw : win_w) & ~3, h = fh > 0 ? fh : win_h;
@@ -1836,7 +1863,7 @@ PFbTex glFramebufferTexture2D_; PRbStore glRenderbufferStorage_; PFbRb glFramebu
 PFbStatus glCheckFramebufferStatus_; PBlit glBlitFramebuffer_;
 
 static bool load_fbo() {
-#define GP(v, t, n) v = (t)wglGetProcAddress(n)
+#define GP(v, t, n) v = (t)VPIX_GLPROC(n)
     GP(glGenFramebuffers_, PGenBuf, "glGenFramebuffers"); GP(glGenRenderbuffers_, PGenBuf, "glGenRenderbuffers");
     GP(glBindFramebuffer_, PBindBuf, "glBindFramebuffer"); GP(glBindRenderbuffer_, PBindBuf, "glBindRenderbuffer");
     GP(glFramebufferTexture2D_, PFbTex, "glFramebufferTexture2D"); GP(glRenderbufferStorage_, PRbStore, "glRenderbufferStorage");
@@ -1863,7 +1890,7 @@ static bool make_eye_fb(EyeFB &e, int w, int h) {
 }
 static void free_fb(EyeFB &e) {
     if (e.fbo) { typedef void (APIENTRY *PDel)(GLsizei, const GLuint *);
-                 PDel df = (PDel)wglGetProcAddress("glDeleteFramebuffers"), dr = (PDel)wglGetProcAddress("glDeleteRenderbuffers");
+                 PDel df = (PDel)VPIX_GLPROC("glDeleteFramebuffers"), dr = (PDel)VPIX_GLPROC("glDeleteRenderbuffers");
                  if (df) df(1, &e.fbo); if (dr) dr(1, &e.depth); }
     if (e.tex) glDeleteTextures(1, &e.tex);
     e = EyeFB();
@@ -1937,8 +1964,8 @@ static GLuint draw_rtt(const VPIX_Frame &f, int w, int h) {
 static void depth_setup() {
     if (!depth_fix()) return;
     typedef void (APIENTRY *PClip)(GLenum, GLenum);
-    PClip cc = (PClip)wglGetProcAddress("glClipControl");
-    if (!cc) cc = (PClip)wglGetProcAddress("glClipControlARB");
+    PClip cc = (PClip)VPIX_GLPROC("glClipControl");
+    if (!cc) cc = (PClip)VPIX_GLPROC("glClipControlARB");
     if (cc && load_fbo()) { cc(GL_LOWER_LEFT, GL_ZERO_TO_ONE); rev_z = true; rl("depth fix: reversed Z, 32-bit float depth, infinite far plane (near %.0f)", z_near); }
     else { z_near = 60.f; rl("depth fix: no glClipControl/FBO -> 24-bit depth with near plane %.0f", z_near); }
 }
@@ -1990,6 +2017,7 @@ static void trim_press(float px, float py);
    actions keep them apart and let players remap in SteamVR. Without the manifest: legacy input. */
 struct VPIX_Acts { float thr = 0, brk = 0; bool fire = false, menu = false, walk = false, top = false, trim = false, turnl = false, turnr = false, aim = false, reach = false, crouch = false, mode = false, voice_mute = false;
                    float rmove[2] = {0, 0}, lmove[2] = {0, 0}, pad[2] = {0, 0}, aimpad[2] = {0, 0}, reachpad[2] = {0, 0}; };
+#ifdef VPIX_OPENVR
 static struct { bool ok = false; vr::VRActionSetHandle_t set = 0;
                 vr::VRActionHandle_t mode = 0, fire = 0, menu = 0, walk = 0, top = 0, rmove = 0, lmove = 0, pad = 0, trim = 0, turnl = 0, turnr = 0,
                                      aimpad = 0, aim = 0, reachpad = 0, reach = 0, crouch = 0, haptic = 0, thr = 0, brk = 0, voice_mute = 0;
@@ -2028,6 +2056,10 @@ static void acts_init() {
     acts.ok = true;
     rl("SteamVR input actions: %s", man.c_str());
 }
+#else
+static struct { bool ok = false; int haptic = 0; } acts;
+static void acts_init() {}
+#endif
 /* VPIX_Haptic: the HLE queues rumbles (game sound events, VPIX_HAPTIC); the render thread plays them after its input update */
 struct HapticReq { int hand; float secs, amp; };
 static std::mutex hap_mtx;
@@ -2036,6 +2068,7 @@ static void haptic_queue(int hand, float seconds, float amplitude) {
     std::lock_guard<std::mutex> lk(hap_mtx);
     if (hap_q.size() < 16) hap_q.push_back({hand, seconds, amplitude});
 }
+#ifdef VPIX_OPENVR
 static void haptics_play() {
     std::vector<HapticReq> q;
     { std::lock_guard<std::mutex> lk(hap_mtx); q.swap(hap_q); }
@@ -2047,6 +2080,10 @@ static void haptics_play() {
             if (r.hand == 2 || r.hand == h)
                 in->TriggerHapticVibrationAction(acts.haptic, 0.f, r.secs, 160.f, r.amp > 1.f ? 1.f : r.amp, acts.hand_src[h]);
 }
+#else
+static void haptics_play() {}
+#endif
+#ifdef VPIX_OPENVR
 static void acts_read(VPIX_Acts &a) {
     vr::IVRInput *in = vr::VRInput();
     vr::VRActiveActionSet_t as = {}; as.ulActionSet = acts.set;
@@ -2066,6 +2103,9 @@ static void acts_read(VPIX_Acts &a) {
     a.crouch = b(acts.crouch); a.mode = b(acts.mode); a.voice_mute = b(acts.voice_mute);
     { float t[2] = {0, 0}; v(acts.thr, t); a.thr = t[0]; float k[2] = {0, 0}; v(acts.brk, k); a.brk = k[0]; }
 }
+#else
+static void acts_read(VPIX_Acts &a) { a = VPIX_Acts(); }
+#endif
 /* VPIX_CROUCH (games.ps1 Crouch: Dactyl Nightmare 1 + 2, whose move_players crouches the player when the
    head is 200+ mm below the height calibrated at "focus visette"): hold the crouch button (a plain digital
    button: Vive = left menu button, Index = right B) to feed the head and hand VPIX_CROUCH_MM lower (default 400: past the
@@ -2475,6 +2515,7 @@ static const VPIX_Frame &glove_apply(const VPIX_Frame &f, const VPIX_Pose &head_
     return v;
 }
 /* the controller axis that is a thumbstick (Index: not axis 0, which is its touchpad); 0 if none */
+#ifdef VPIX_OPENVR
 static int stick_axis(vr::TrackedDeviceIndex_t d) {
     static std::map<vr::TrackedDeviceIndex_t, int> cache;
     auto it = cache.find(d);
@@ -2488,6 +2529,7 @@ static int stick_axis(vr::TrackedDeviceIndex_t d) {
     rl("controller %u: stick on axis %d", (unsigned)d, a);
     return cache[d] = a;
 }
+#endif
 /* VPIX_STICK_TURN=1 (Phantom Freight, Bobby 10-28: "can we make our character rotate around 360 with a joystick? ... if game is not
    centered and ur off you cant adjust"): the right stick left/right smooth-turns you in the cart (all the way round), even in a
    VPIX_NOTURN / VPIX_JOYAXES game; up/down stays the move, the left stick alone feeds the cart's joystick (the jump tricks) */
@@ -2509,6 +2551,7 @@ static void rotz(float a, float v[3]) {
     float c = cosf(a), s = sinf(a), x = v[0], y = v[1];
     v[0] = x * c - y * s; v[1] = x * s + y * c;
 }
+#ifdef VPIX_OPENVR
 static VPIX_Pose vr_to_pose(const vr::HmdMatrix34_t &m) {
     VPIX_Pose p; p.valid = true;
     float col[4][3];
@@ -2518,6 +2561,8 @@ static VPIX_Pose vr_to_pose(const vr::HmdMatrix34_t &m) {
     rotz(yaw_off, p.p);
     return p;
 }
+#endif
+#ifdef VPIX_OPENVR
 static vr::HmdMatrix34_t mul34(const vr::HmdMatrix34_t &a, const vr::HmdMatrix34_t &b) {
     vr::HmdMatrix34_t o;
     for (int i = 0; i < 3; i++)
@@ -2525,6 +2570,7 @@ static vr::HmdMatrix34_t mul34(const vr::HmdMatrix34_t &a, const vr::HmdMatrix34
             o.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j] + (j == 3 ? a.m[i][3] : 0.f);
     return o;
 }
+#endif
 
 /* per-player settings that persist between sessions, per game: aim pitch trim (gun_pitch_<GAME>; games
    without one start from the old all-games gun_pitch, head-aimed games from 0) and hand reach
@@ -2604,10 +2650,14 @@ static void trim_press(float px, float py) {
 static VPIX_Pose desk_head, desk_hand, desk_hand2;   /* desk_hand2: only the dev test player sets it (VPIX_TESTHAND=2) */
 static float desk_az = 0, desk_el = 0, mouse_az = 0, mouse_el = 0;   /* mouse_*: gun aim offset from the view, arrow keys (desktop) */
 static int desk_coins = 0;
+#ifdef _WIN32
 static bool focused() {
     DWORD pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &pid);
     return pid == GetCurrentProcessId();
 }
+#else
+static bool focused() { return SDL_GetKeyboardFocus() != NULL; }   /* any window of this process (DOSBox-X's own too) */
+#endif
 /* Boxing, keyboard only (TrimLock keeps the touchpads out of it): Meta Quest players report in-ring punches not landing (bug list 10-24)
    while Bobby's Index is fine, so they get their own adjusters. Right / left = shorter / longer jab needed (gain x/÷1.15),
    up / down = right arm higher / lower (20 mm), [ / ] = gloves closer / wider (15 mm per side). Saved; a tick in both hands confirms. */
@@ -2685,6 +2735,7 @@ static void desktop_input(double dt, const VPIX_Frame *f) {
         if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) ExitProcess(0);   /* Esc = quit the game (desktop window) */
         { static bool cap = true, tabw = false; bool tb = ((GetAsyncKeyState(VK_TAB) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) != 0;   /* Tab or middle click toggles mouse look */
           if (tb && !tabw) cap = !cap; tabw = tb;
+#ifdef _WIN32
           HWND fw = GetForegroundWindow(); RECT cr; POINT c = {0, 0};
           static const bool no_mouse = getenv("VPIX_NOMOUSE") != NULL;   /* dev: recording runs leave the mouse alone */
           if (cap && !no_mouse && !(GetAsyncKeyState(VK_MENU) & 0x8000) && GetClientRect(fw, &cr) && cr.right > 0) {   /* hold Alt = mouse free */
@@ -2692,6 +2743,13 @@ static void desktop_input(double dt, const VPIX_Frame *f) {
               POINT pt; GetCursorPos(&pt);
               desk_az -= (pt.x - c.x) * 0.0025f; desk_el = (std::max)(-1.2f, (std::min)(1.2f, desk_el - (pt.y - c.y) * 0.0025f));
               SetCursorPos(c.x, c.y); }
+#else
+          static const bool no_mouse = getenv("VPIX_NOMOUSE") != NULL;   /* dev: recording runs leave the mouse alone */
+          { const bool grab = cap && !no_mouse && !(GetAsyncKeyState(VK_MENU) & 0x8000) && g_win && SDL_GetKeyboardFocus() == g_win;   /* hold Alt = mouse free */
+            if (grab != g_rel) { SDL_SetRelativeMouseMode(grab ? SDL_TRUE : SDL_FALSE); g_rel = grab; if (grab) SDL_GetRelativeMouseState(NULL, NULL); }
+            if (grab) { int dx = 0, dy = 0; SDL_GetRelativeMouseState(&dx, &dy);
+                desk_az -= dx * 0.0025f; desk_el = (std::max)(-1.2f, (std::min)(1.2f, desk_el - dy * 0.0025f)); } }
+#endif
           if (GetAsyncKeyState(VK_LEFT) & 0x8000) mouse_az += rs;
           if (GetAsyncKeyState(VK_RIGHT) & 0x8000) mouse_az -= rs;
           if (GetAsyncKeyState(VK_UP) & 0x8000) mouse_el += rs;
@@ -2786,25 +2844,33 @@ static void smooth_pose(VPIX_Pose &s, const VPIX_Pose &e, double dt, float tau) 
 
 #include "vpix_menu.h"            /* in-game menu: A + B held 1 s -> the launcher's panel */
 static void thread_main() {
+#ifdef _WIN32
     HINSTANCE hi = GetModuleHandle(NULL);
     WNDCLASSA wc = {}; wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "VPIXRender";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW); RegisterClassA(&wc);
+#endif
     const int sbs = sbs_mode();
     if (sbs) { win_w = 1920; win_h = 1080; }
     /* VPIX_WIN_W / _H: window size (video capture: 1920x1080) */
     if (getenv("VPIX_WIN_W") && atoi(getenv("VPIX_WIN_W")) > 0) win_w = atoi(getenv("VPIX_WIN_W"));
     if (getenv("VPIX_WIN_H") && atoi(getenv("VPIX_WIN_H")) > 0) win_h = atoi(getenv("VPIX_WIN_H"));
+#ifdef _WIN32
     RECT r = {0, 0, win_w, win_h}; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+#endif
     /* VPIX_WIN_X: borderless window at (x, 0) - a full 1920x1080 capture area on one monitor */
     const char *wx = getenv("VPIX_WIN_X");
     int pos_x = wx ? atoi(wx) : 0, pos_y = 0;
-    std::vector<RECT> mons; int mon_i = 0;      /* VPIX_SBS: the displays, and the one the window is on */
+    std::vector<VRect> mons; int mon_i = 0;      /* VPIX_SBS: the displays, and the one the window is on */
     if (sbs) {                                  /* VPIX_SBS_MONITOR=N: the Nth display Windows lists */
         /* real pixels on a scaled display (Windows 125 % etc.): an unaware 1920 x 1080 window came out 2400 x 1350 = cropped / blurry */
+#ifdef _WIN32
         typedef void *(WINAPI *PDpiCtx)(void *);
         PDpiCtx dpi = (PDpiCtx)GetProcAddress(GetModuleHandleA("user32.dll"), "SetThreadDpiAwarenessContext");   /* Windows 10 1607+ */
         if (dpi) dpi((void *)(intptr_t)-4);     /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */
         EnumDisplayMonitors(NULL, NULL, [](HMONITOR, HDC, LPRECT r, LPARAM l) -> BOOL { ((std::vector<RECT> *)l)->push_back(*r); return TRUE; }, (LPARAM)&mons);
+#else
+        for (int i = 0, n = SDL_GetNumVideoDisplays(); i < n; i++) { SDL_Rect b; if (SDL_GetDisplayBounds(i, &b) == 0) mons.push_back(VRect{b.x, b.y, b.x + b.w, b.y + b.h}); }
+#endif
         for (size_t i = 0; i < mons.size(); i++)
             rl("SBS: display %u at (%ld, %ld) %ld x %ld", (unsigned)i + 1, mons[i].left, mons[i].top, mons[i].right - mons[i].left, mons[i].bottom - mons[i].top);
         const int mi = getenv("VPIX_SBS_MONITOR") ? atoi(getenv("VPIX_SBS_MONITOR")) : 0;
@@ -2818,6 +2884,7 @@ static void thread_main() {
         rl("SBS %s: %d x %d window at (%d, %d)", sbs == 2 ? "half (each eye squeezed to half width)" : "full (each eye 4:3 in its half)", win_w, win_h, pos_x, pos_y);
     }
     int sbs_h = win_h;                          /* VPIX_SBS: the picture's height (the borderless window is one row taller) */
+#ifdef _WIN32
     HWND hw = (wx || sbs) ? CreateWindowExA(WS_EX_TOPMOST, "VPIXRender", "MallVR - Gainesphere Studios", WS_POPUP | WS_VISIBLE,
                                  pos_x, pos_y, win_w, win_h + 1, NULL, NULL, hi, NULL)   /* +1 row: an exact-fullscreen window goes to
                                     independent flip and screen capture reads black */
@@ -2831,6 +2898,37 @@ static void thread_main() {
     HGLRC rc = wglCreateContext(dc); wglMakeCurrent(dc, rc);
     typedef BOOL (WINAPI *SwapIntervalFn)(int);
     SwapIntervalFn swi = (SwapIntervalFn)wglGetProcAddress("wglSwapIntervalEXT");
+#else
+    SDL_Window *hw = NULL; SDL_GLContext rc = NULL;
+    {   /* the renderer's own window and (compatibility-profile) GL context; the picture is fixed-function GL */
+        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24); SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+        Uint32 fl = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
+        int wxp = 40, wyp = 40, ww_ = win_w, wh_ = win_h;
+        if (wx || sbs) { fl |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALWAYS_ON_TOP; wxp = pos_x; wyp = pos_y; wh_ = win_h + 1; }   /* +1 row: see the Windows branch */
+        else fl |= SDL_WINDOW_RESIZABLE;
+        hw = SDL_CreateWindow("MallVR - Gainesphere Studios", wxp, wyp, ww_, wh_, fl);
+        if (hw) rc = SDL_GL_CreateContext(hw);
+        if (hw && !rc) {
+            rl("SDL: compatibility GL context failed (%s); trying the default profile", SDL_GetError());
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, 0);
+            rc = SDL_GL_CreateContext(hw);
+        }
+        if (!hw || !rc) {
+            rl("SDL: no window / GL context: %s", SDL_GetError());
+            if (hw) SDL_DestroyWindow(hw);
+            running = false; return;
+        }
+        SDL_GL_MakeCurrent(hw, rc);
+        g_win = hw;
+        if (sbs) SDL_ShowCursor(SDL_DISABLE);                       /* no pointer in the picture */
+        rl("GL: %s | %s | %s", (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
+    }
+    typedef int (*SwapIntervalFn)(int);
+    SwapIntervalFn swi = [](int i) -> int { return SDL_GL_SetSwapInterval(i) == 0; };
+#endif
     depth_setup();                         /* VPIX_DEPTH_FIX: before any FBO is made */
     EyeFB desk_fb; int desk_w = 0, desk_h = 0;   /* depth fix: the desktop view renders into its own float-depth FBO */
     /* VPIX_AERIAL3K games (Pac-Man VR): the window shows the game's spectator camera (frame aer_*). On by default with a headset (the
@@ -2969,7 +3067,11 @@ static void thread_main() {
     if (sbs && !sbs_ok) rl("SBS: no FBO support, flat window instead");
 
     /* ---- SteamVR ---- */
+#ifdef VPIX_OPENVR
     vr::IVRSystem *sys = NULL;
+#else
+    void *sys = NULL;                      /* no OpenVR on this platform */
+#endif
     EyeFB eyes[2]; uint32_t ew = 0, eh = 0;
     const char *sw_ = getenv("VPIX_SCREEN_W"), *sh_ = getenv("VPIX_SCREEN_H");
     if (sw_ && atof(sw_) > 0) screen_w = (float)atof(sw_);
@@ -2981,6 +3083,7 @@ static void thread_main() {
     const char *ws = getenv("VPIX_WORLD_SCALE");
     if (ws && atof(ws) > 0) world_scale = (float)atof(ws);
     const char *ve = getenv("VPIX_VR");
+#ifdef VPIX_OPENVR
     if (!(ve && atoi(ve) == 0) && vr::VR_IsHmdPresent() && load_fbo()) {
         vr::EVRInitError err = vr::VRInitError_None;
         sys = vr::VR_Init(&err, vr::VRApplication_Scene); vrsys = sys; if (sys) acts_init();
@@ -2993,6 +3096,9 @@ static void thread_main() {
             else SetWindowTextA(hw, "MallVR - Gainesphere Studios - SteamVR (left eye mirror)");
         }
     } else rl("VR off (VPIX_VR=0, no headset, or no FBO support)");
+#else
+    (void)ve; rl("VR off (this build has no OpenVR)");
+#endif
     if (swi) swi(sys ? 0 : 1);             /* the compositor paces VR; never block on the monitor too */
 
     bool spect = getenv("VPIX_SPECTATOR") && atoi(getenv("VPIX_SPECTATOR")) > 0;
@@ -3004,7 +3110,9 @@ static void thread_main() {
     const char *shot = getenv("VPIX_SHOT");             /* base path: dump a BMP every 5 s of frames */
     unsigned long long next_shot = 0; int shot_no = 0;
     LARGE_INTEGER qf, q0, q1; QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&q0);
+#ifdef VPIX_OPENVR
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+#endif
     bool pad_was = false, menu_was = false, vr_start = false, lpad_was = false, lgrip_was = false, lturn_was = false, rpad_was = false, right_stick = false, aim_was = false, reach_was = false; int vr_coins = 0;
     load_settings();
     SbsAdj sa = sbs_env_adj(); int sbs_cur = sbs; bool sbs_help = false; double sbs_show = sbs ? 8.0 : 0.0; GLuint sbs_font = 0;
@@ -3020,13 +3128,18 @@ static void thread_main() {
     unsigned long long vr_frames = 0;
     double since_start = 0;
     while (running) {
+#ifdef _WIN32
         MSG msg;
         while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
+#else
+        { int dw_ = 0, dh_ = 0; SDL_GL_GetDrawableSize(hw, &dw_, &dh_); if (dw_ > 0 && dh_ > 0) { win_w = dw_; win_h = dh_; } }   /* the window's size (SDL events are pumped by DOSBox-X's main loop) */
+#endif
         QueryPerformanceCounter(&q1); double dt = (double)(q1.QuadPart - q0.QuadPart) / qf.QuadPart; q0 = q1;
         since_start += dt;
         float splash_a = (float)(since_start < SPLASH_SECS - 1 ? 1.0 : SPLASH_SECS - since_start);
 
         VPIX_Pose eye_pose[2], head_now;
+#ifdef VPIX_OPENVR
         if (sys) {
             vr::VREvent_t ev;
             while (sys->PollNextEvent(&ev, sizeof(ev))) if (ev.eventType == vr::VREvent_Quit) { rl("SteamVR quit"); sys->AcknowledgeQuit_Exiting(); }
@@ -3300,7 +3413,9 @@ static void thread_main() {
             if (head_now.valid) lean_update(head_now);
             input.loco[0] = loco[0] + lean_off[0]; input.loco[1] = loco[1] + lean_off[1]; input.walk_yaw = walk_yaw; input.joy[0] = joy_in[0]; input.joy[1] = joy_in[1]; input.joy_r[0] = joy_r_in[0]; input.joy_r[1] = joy_r_in[1]; input.joy_l[0] = joy_l_in[0]; input.joy_l[1] = joy_l_in[1];
             arrow_trims();
-        } else {
+        } else
+#endif
+        {
             desktop_input(dt, have ? &cur : NULL);
             head_now = desk_head; eye_pose[0] = desk_head;
         }
@@ -3325,6 +3440,7 @@ static void thread_main() {
         if (!aer_init) { aer_init = true; aer_on = sys != nullptr || (getenv("VPIX_AERIAL_WIN") && atoi(getenv("VPIX_AERIAL_WIN"))); }   /* VPIX_AERIAL_WIN=1 (dev): the window starts on it */
         { const bool k = focused() && (GetAsyncKeyState('V') & 0x8000) != 0;
           if (k && !aer_vwas && vf.aer) { aer_on = !aer_on; rl("window view: %s (V)", aer_on ? "spectator (game's aerial camera)" : "player"); } aer_vwas = k; }
+#ifdef VPIX_OPENVR
         if (sys) {
             for (int e = 0; e < 2; e++) {
                 glBindFramebuffer_(GL_FRAMEBUFFER, eyes[e].fbo);
@@ -3369,7 +3485,9 @@ static void thread_main() {
             glBindFramebuffer_(GL_FRAMEBUFFER, 0);
             }
             vr_frames++;
-        } else if (have && sbs_ok) {
+        } else
+#endif
+        if (have && sbs_ok) {
             /* VPIX_SBS: each eye rendered at the game's 4:3 into its own target, then placed in its half of the window */
             if (focused()) {                            /* the adjust keys (one step per press), saved at once */
                 static bool was[13] = {};
@@ -3393,9 +3511,13 @@ static void thread_main() {
                     case 10: sbs_cur = sbs_cur == 2 ? 1 : 2; break;
                     case 11: { static const float st[5] = {0.f, 1.f, 1.5f, 2.5f, 4.f}; int k = 0; while (k < 5 && st[k] <= hud_stereo_m() + 0.01f) k++; hud_m_live = st[k % 5]; break; }
                     case 12: if (mons.size() > 1) {     /* next display: the window takes its size */
-                                 mon_i = (mon_i + 1) % (int)mons.size(); const RECT &m = mons[mon_i];
+                                 mon_i = (mon_i + 1) % (int)mons.size(); const VRect &m = mons[mon_i];
                                  sbs_h = m.bottom - m.top;
+#ifdef _WIN32
                                  SetWindowPos(hw, HWND_TOPMOST, m.left, m.top, m.right - m.left, sbs_h + 1, SWP_SHOWWINDOW);
+#else
+                                 SDL_SetWindowPosition(hw, m.left, m.top); SDL_SetWindowSize(hw, m.right - m.left, sbs_h + 1);
+#endif
                                  rl("SBS: moved to display %d (%ld, %ld) %ld x %d", mon_i + 1, m.left, m.top, m.right - m.left, sbs_h);
                              } break;
                     }
@@ -3428,8 +3550,12 @@ static void thread_main() {
             }
             if (!sbs_font) {                            /* the readout's letters: the window's GDI font as GL display lists */
                 sbs_font = glGenLists(96);
+#ifdef _WIN32
                 HFONT fnt = CreateFontA(-26, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, NONANTIALIASED_QUALITY, 0, "Arial");
                 HGDIOBJ old = SelectObject(dc, fnt); wglUseFontBitmapsA(dc, 32, 96, sbs_font); SelectObject(dc, old); DeleteObject(fnt);
+#else
+                for (int i = 0; i < 96; i++) { glNewList(sbs_font + i, GL_COMPILE); glEndList(); }   /* TODO: no GDI font here, the SBS readout text is not drawn yet */
+#endif
             }
             const float ipd = sa.ipd;
             float P[16], R[2][3][3], T[2][3];
@@ -3564,13 +3690,23 @@ static void thread_main() {
             static const unsigned long long shot_ms = getenv("VPIX_SHOT_MS") ? strtoull(getenv("VPIX_SHOT_MS"), NULL, 10) : 5000;   /* dev: shot interval */
             save_bmp(p); next_shot = GetTickCount64() + shot_ms;
         }
+#ifdef _WIN32
         SwapBuffers(dc);
+#else
+        SDL_GL_SwapWindow(hw);
+#endif
         if (!swi && !sys) Sleep(10);
     }
+#ifdef VPIX_OPENVR
     if (sys) vr::VR_Shutdown();
-    wglMakeCurrent(NULL, NULL); wglDeleteContext(rc); ReleaseDC(hw, dc); DestroyWindow(hw);
-}
 #endif
+#ifdef _WIN32
+    wglMakeCurrent(NULL, NULL); wglDeleteContext(rc); ReleaseDC(hw, dc); DestroyWindow(hw);
+#else
+    if (g_rel) { SDL_SetRelativeMouseMode(SDL_FALSE); g_rel = false; }
+    SDL_GL_MakeCurrent(hw, NULL); SDL_GL_DeleteContext(rc); g_win = NULL; SDL_DestroyWindow(hw);
+#endif
+}
 
 } // namespace
 
@@ -3662,6 +3798,7 @@ bool VPIX_Render_UpdateTextureRGBA(uint32_t handle, int w, int h, const uint32_t
 }
 
 /* hidden child process with its stdout on a pipe (ffmpeg for the SU3000 MPEG movies; _popen would flash a console window) */
+#ifdef _WIN32
 struct VPIX_Pipe { HANDLE proc = NULL, rd = NULL; };
 void *VPIX_PipeOpen(const char *cmd) {
     SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
@@ -3688,6 +3825,20 @@ void VPIX_PipeClose(void *pp) {
     VPIX_Pipe *p = (VPIX_Pipe *)pp; if (!p) return;
     TerminateProcess(p->proc, 0); CloseHandle(p->rd); CloseHandle(p->proc); delete p;
 }
+#else /* added by Devil Master */
+struct VPIX_Pipe { FILE *f; };
+void *VPIX_PipeOpen(const char *cmd) {
+    FILE *f = popen(vpix_fix_cmd(cmd).c_str(), "r"); if (!f) return NULL;
+    VPIX_Pipe *p = new VPIX_Pipe(); p->f = f; return p;
+}
+size_t VPIX_PipeRead(void *pp, void *buf, size_t n) {   /* reads exactly n bytes unless the stream ends */
+    VPIX_Pipe *p = (VPIX_Pipe *)pp; return p ? fread(buf, 1, n, p->f) : 0;
+}
+void VPIX_PipeClose(void *pp) {
+    VPIX_Pipe *p = (VPIX_Pipe *)pp; if (!p) return;
+    pclose(p->f); delete p;
+}
+#endif
 
 bool VPIX_Render_AddBitmapRGBA(uint32_t handle, int w, int h, const uint32_t *rgba) {
     if (w <= 0 || h <= 0 || !rgba) return false;
@@ -3750,19 +3901,15 @@ void VPIX_Input_Get(VPIX_Input &out) {
 }
 
 void VPIX_Haptic(int hand, float seconds, float amplitude) {
-#ifdef _WIN32
     haptic_queue(hand, seconds, amplitude);
-#endif
 }
 
 void VPIX_Render_Start(void) {
-#ifdef _WIN32
     if (running) return;
     const char *lb = getenv("VPIX_LOG");
     if (lb && *lb && !rlog) rlog = fopen((std::string(lb) + ".render").c_str(), "w");
     running = true;
     th = std::thread(thread_main);
-#endif
 }
 
 void VPIX_Render_Stop(void) {

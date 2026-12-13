@@ -672,7 +672,7 @@ static void step_comm(float dt) {
 
 /* ---- input ---- */
 static bool key_down(int vk) {
-#ifdef _WIN32
+#if 1 /* preprocessor condition modified by Devil Master, control fix in no VR mode */
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
 #else
     (void)vk; return false;

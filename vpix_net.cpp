@@ -40,9 +40,13 @@
 #include "pic.h"
 
 #define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
+#ifdef _WIN32
+ #include <winsock2.h>
+ #include <ws2tcpip.h>
+ #pragma comment(lib, "ws2_32.lib")
+#else
+ #include "vpix_compat.h" /* compatibility header for Windows API calls, added by Devil Master */
+#endif
 
 #include <stdio.h>
 #include <stdarg.h>
@@ -153,7 +157,7 @@ static bool from_peer(const sockaddr_in &a) {
 static void rx_loop() {
     std::vector<uint8_t> buf(2048);
     while (rx_run) {
-        sockaddr_in a = {}; int al = sizeof(a);
+        sockaddr_in a = {}; socklen_t al = sizeof(a); /* changed by Devil Master, the original was: sockaddr_in a = {}; int al = sizeof(a); */
         int n = recvfrom(sock, (char *)buf.data(), (int)buf.size(), 0, (sockaddr *)&a, &al);
         if (n <= 0) { if (!rx_run) break; Sleep(1); continue; }
         if (!from_peer(a)) { if (rx_foreign++ % 500 == 0) nl("NET: dropped a frame from %s (not a peer)", inet_ntoa(a.sin_addr)); continue; }
@@ -449,7 +453,13 @@ void VPIX_NET_Init(const char *logbase) {
     if (sock == INVALID_SOCKET || bind(sock, (sockaddr *)&me, sizeof(me)) != 0) {
         nl("NET: cannot bind UDP port %d (error %d) - frames will be sent but none received", bind_port, WSAGetLastError());
     } else {
+#ifdef _WIN32
         DWORD to = 200; setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&to, sizeof(to));
+#else
+        /* branch added by Devil Master */
+        struct timeval to; to.tv_sec = 0; to.tv_usec = 200 * 1000;   /* 200 ms receive timeout */
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const void *)&to, sizeof(to));
+#endif
         rx_run = true;
         rx_thread = std::thread(rx_loop);
     }
@@ -485,7 +495,7 @@ bool VPIX_Udp_SendTo(int h, const char *host, int port, const void *data, size_t
 }
 int VPIX_Udp_Recv(int h, void *buf, size_t cap, char *from, size_t from_cap, int *from_port) {
     if (h < 0 || h >= (int)side_socks.size()) return -1;
-    sockaddr_in a = {}; int al = sizeof(a);
+    sockaddr_in a = {}; socklen_t al = sizeof(a); /* changed by Devil Master, the original was: // sockaddr_in a = {}; int al = sizeof(a); */
     int n = recvfrom(side_socks[h], (char *)buf, (int)cap, 0, (sockaddr *)&a, &al);
     if (n < 0) return -1;
     if (from) snprintf(from, from_cap, "%s", inet_ntoa(a.sin_addr));
@@ -494,8 +504,10 @@ int VPIX_Udp_Recv(int h, void *buf, size_t cap, char *from, size_t from_cap, int
 }
 
 /* ---- voice chat: microphone capture (winmm waveIn, default recording device) + pod-network send ----------------------- */
+#ifdef _WIN32
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
+#endif
 static std::mutex mic_lock;
 static std::deque<std::vector<uint8_t>> mic_q;
 static std::thread mic_thread;
@@ -524,7 +536,7 @@ static void mic_block(const int16_t *pcm, int N, double gate, int &open_left) {
     mic_q.push_back(std::move(u));
 }
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || !defined(_WIN32)
 /* Quest: the headset mic through SDL2's audio capture (AAudio / OpenSL ES), 16 kHz mono 16-bit asked for, SDL converts.
    RECORD_AUDIO is asked for by the launcher (OnlineActivity) before any online game, so SDL's own check passes at once here
    (a permission dialog can't show over the immersive game). No permission / no mic = no voice out, voice in still plays. */

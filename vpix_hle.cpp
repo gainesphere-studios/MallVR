@@ -52,6 +52,8 @@
 #include <windows.h>
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
+#else
+#include "vpix_compat.h" /* compatibility header for Windows API calls, added by Devil Master */
 #endif
 
 uint8_t *VPIX_Pix3K_Mem(uint32_t phys, uint32_t len);   /* vpix.cpp: host view of the SU3000 PIX2000E board memory */
@@ -161,7 +163,7 @@ static void pace_problem(double t, const char *why) {
 static void pace_frame(const float T[3]) {
     static auto t0 = std::chrono::steady_clock::now(); static double prev = 0;
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    if (pace_ring.empty()) { pace_ring.resize(1u << 15); if (!log_base.empty()) pace_f = fopen((log_base + ".pace").c_str(), "w"); std::atexit(pace_dump);
+    if (pace_ring.empty()) { pace_ring.resize(1u << 15); if (!log_base.empty()) pace_f = vpix_fopen((log_base + ".pace").c_str(), "w"); std::atexit(pace_dump);
         if (pace_f) { fprintf(pace_f, "flight recorder: stalls, speed hitches and Scroll Lock marks, 10 s before and after\n"); fflush(pace_f); } }
     const float gap = (float)((t - prev) * 1000.0); prev = t;
     PaceSample &s = pace_ring[pace_at]; s.t = t; s.gap = gap; s.hook = (float)pace_hook; s.x = T[0]; s.y = T[1]; s.z = T[2]; s.frame = (uint32_t)frame; pace_hook = 0;
@@ -198,7 +200,7 @@ static uint32_t person_stride = 0xEB1, person_pos = 0x45;   /* linked-pod bots: 
    v00.00.69, hooks line "ppcdev 1D6") */
 static uint32_t ppcdev_off = 0x1DA;
 static bool load_hooks(const char *path) {
-    FILE *f = fopen(path, "r");
+    FILE *f = vpix_fopen(path, "r");
     if (!f) { lg("HLE: cannot open hook table %s", path); return false; }
     char line[512];
     while (fgets(line, sizeof(line), f)) {
@@ -397,12 +399,21 @@ static std::map<uint32_t, int> ghost_slot_set;            /* model slot -> set i
 static int coins_used = 0;
 static unsigned long trk_calls = 0;
 
+/* static void pose_to_trkrec(const VPIX_Pose &P, const float pos[3], uint32_t at, float roll_sign = 1.f) {
+    const float *rt = P.R[0], *fw = P.R[1], *up = P.R[2];
+    float el = asinf(fw[2] > 1 ? 1 : fw[2] < -1 ? -1 : fw[2]);
+    float az = atan2f(-fw[0], fw[1]);
+    float rl = roll_sign * atan2f(rt[2], up[2]);
+    float v[6] = {pos[0], pos[1], pos[2], az, el, rl};
+    for (int i = 0; i < 6; i++) { uint32_t u; memcpy(&u, &v[i], 4); mem_writed(at + 4 * i, u); }
+} */
 static void pose_to_trkrec(const VPIX_Pose &P, const float pos[3], uint32_t at, float roll_sign = 1.f) {
     const float *rt = P.R[0], *fw = P.R[1], *up = P.R[2];
     float el = asinf(fw[2] > 1 ? 1 : fw[2] < -1 ? -1 : fw[2]);
     float az = atan2f(-fw[0], fw[1]);
     float rl = roll_sign * atan2f(rt[2], up[2]);
     float v[6] = {pos[0], pos[1], pos[2], az, el, rl};
+    
     for (int i = 0; i < 6; i++) { uint32_t u; memcpy(&u, &v[i], 4); mem_writed(at + 4 * i, u); }
 }
 
@@ -813,7 +824,7 @@ static void snd_mix(Bitu len) {
     static FILE *wav = NULL; static bool tried_wav = false; static uint32_t wav_bytes = 0;
     if (!tried_wav) {                               /* VPIX_WAVOUT: raw dump of our mix, for tests */
         tried_wav = true; const char *w = getenv("VPIX_WAVOUT");
-        if (w && *w && (wav = fopen(w, "wb")) != NULL) { uint8_t hd[44] = {0}; fwrite(hd, 1, 44, wav); }
+        if (w && *w && (wav = vpix_fopen(w, "wb")) != NULL) { uint8_t hd[44] = {0}; fwrite(hd, 1, 44, wav); }
     }
     if (wav) {
         fwrite(buf.data(), 2, len * 2, wav); wav_bytes += (uint32_t)len * 4;
@@ -1457,12 +1468,12 @@ static uint32_t hle_cd(const std::string &n) {
         /* TRACKnn.MP3 first (what the release ships: ~10x smaller), else the WAV rip; decoded whole at play, 44.1 kHz stereo */
         char fm[1024]; snprintf(fm, sizeof(fm), "%s\\TRACK%02u.MP3", dir, t);
         {   drmp3_config cfg; drmp3_uint64 nf = 0;
-            if (drmp3_int16 *s16 = drmp3_open_file_and_read_pcm_frames_s16(fm, &cfg, &nf, NULL)) {
+            if (drmp3_int16 *s16 = drmp3_open_file_and_read_pcm_frames_s16(vpix_resolve(fm).c_str(), &cfg, &nf, NULL)) {
                 if (cfg.channels == 2 && cfg.sampleRate == 44100) { pcm.assign(s16, s16 + nf * 2); strcpy(fn, fm); }
                 else lg("CD_PlayTrack %s: %u ch %u Hz, need 2 ch 44100 Hz", fm, cfg.channels, cfg.sampleRate);
                 drmp3_free(s16, NULL);
             } }
-        if (pcm.empty()) if (FILE *f = fopen(fn, "rb")) {
+        if (pcm.empty()) if (FILE *f = vpix_fopen(fn, "rb")) {
             std::vector<uint8_t> d; uint8_t b[65536]; size_t r;
             while ((r = fread(b, 1, sizeof(b), f)) > 0) d.insert(d.end(), b, b + r);
             fclose(f);
@@ -2211,7 +2222,7 @@ static uint32_t build_bmp3k(uint32_t d, int key) {   /* key = raw 16-bit texel v
             }
             if (const char *bd = getenv("VPIX_BMPDUMP")) {   /* dev: raw RGBA (bottom-up rows) -> <dir>\<desc>_<w>x<h>_k<key>.rgba */
                 char fn[600]; snprintf(fn, sizeof(fn), "%s/%06X_%ux%u_k%X.rgba", bd, d, w, h, key < 0 ? 0xFFFF : key);
-                if (FILE *fo = fopen(fn, "wb")) { fwrite(rgba.data(), 4, rgba.size(), fo); fclose(fo); }
+                if (FILE *fo = vpix_fopen(fn, "wb")) { fwrite(rgba.data(), 4, rgba.size(), fo); fclose(fo); }
             }
             ok = VPIX_Render_AddBitmapRGBA(hnd, (int)w, (int)h, rgba.data());
             static int nl = 0;
@@ -3690,7 +3701,7 @@ static void submit_frame() {
                 int ok = 0; const char *nm[12] = {"title", "end", "w_spin", "w_flip", "w_roll", "w_leap", "w_double", "w_target", "w_pumpkin", "w_gotcha", "logo", "w_fatal"}, *ly[3] = {"glow", "text", "shine"};
                 for (int t = 0; t < 12; t++) for (int l = 0; l < 3; l++) {
                     std::string fn = std::string(td) + "\\" + nm[t] + "_" + ly[l] + ".rgba";
-                    FILE *fp = fopen(fn.c_str(), "rb"); if (!fp) continue;
+                    FILE *fp = vpix_fopen(fn.c_str(), "rb"); if (!fp) continue;
                     int32_t wh[2] = {0, 0};
                     if (fread(wh, 4, 2, fp) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] < 4096 && wh[1] < 4096) {
                         std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
@@ -4113,7 +4124,7 @@ static void submit_frame() {
             pst = -1;
             if (pd && *pd) {
                 for (int k = 0; k < NP; k++) {
-                    std::string fn = std::string(pd) + "\\" + names[k] + ".BIN"; std::vector<uint8_t> d; FILE *fp = fopen(fn.c_str(), "rb");
+                    std::string fn = std::string(pd) + "\\" + names[k] + ".BIN"; std::vector<uint8_t> d; FILE *fp = vpix_fopen(fn.c_str(), "rb");
                     if (fp) { uint8_t buf[65536]; size_t nr; while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) d.insert(d.end(), buf, buf + nr); fclose(fp); }
                     if (!d.empty() && VPIX_Render_AddModel(HPR + k, d.data(), d.size())) { have[k] = true; nhave++; }
                 }
@@ -4168,7 +4179,7 @@ static void submit_frame() {
                 int ok = 0;
                 for (int k = 0; k < 2; k++) {
                     std::string fn = std::string(dd) + (k ? "\\GRAVEPK.BIN" : "\\AD.BIN");
-                    std::vector<uint8_t> d; FILE *fp = fopen(fn.c_str(), "rb");
+                    std::vector<uint8_t> d; FILE *fp = vpix_fopen(fn.c_str(), "rb");
                     if (fp) { uint8_t buf[65536]; size_t nr; while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) d.insert(d.end(), buf, buf + nr); fclose(fp); }
                     if (!d.empty() && VPIX_Render_AddModel(k ? HGP : HAD, d.data(), d.size())) ok++;
                 }
@@ -4256,7 +4267,7 @@ static void submit_frame() {
                         static const char *tbd = getenv("VPIX_THANKS_BOARDS"); static int tbn = -1; const uint32_t HTB = 0x7FFF0E40u, TTB = 0x7FFD0310u;
                         if (tbn < 0) { tbn = 0;
                             for (int k = 0; tbd && *tbd && k < 16; k++) {
-                                FILE *fq = fopen((std::string(tbd) + "\\TB_" + std::to_string(k) + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
+                                FILE *fq = vpix_fopen((std::string(tbd) + "\\TB_" + std::to_string(k) + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
                                 bool ok = false;
                                 if (fq && fread(wh, 4, 2, fq) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 2048 && wh[1] <= 2048) {
                                     std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
@@ -4381,7 +4392,7 @@ static void submit_frame() {
         if (sf && *sf && sfs == 0) {
             sfs = -1; int ok = 0;
             for (int k = 0; k < 2; k++) {
-                FILE *fp = fopen((std::string(sf) + (k ? "\\witch_l.rgba" : "\\witch_r.rgba")).c_str(), "rb"); int32_t d2[2] = {0, 0};
+                FILE *fp = vpix_fopen((std::string(sf) + (k ? "\\witch_l.rgba" : "\\witch_r.rgba")).c_str(), "rb"); int32_t d2[2] = {0, 0};
                 if (fp && fread(d2, 4, 2, fp) == 2 && d2[0] > 0 && d2[1] > 0 && d2[0] <= 2048 && d2[1] <= 2048) {
                     std::vector<uint32_t> px((size_t)d2[0] * d2[1]);
                     if (fread(px.data(), 4, px.size(), fp) == px.size() && VPIX_Render_AddBitmapRGBA(k ? WL : WR, d2[0], d2[1], px.data())) { ok++; ww = d2[0]; wh = d2[1]; }
@@ -4427,12 +4438,12 @@ static void submit_frame() {
         if (sf && *sf && st2 == 0) {
             st2 = -1; int ok = 0;
             for (int k = 0; k < 2; k++) {
-                FILE *fp = fopen((std::string(sf) + (k ? "\\bat_2.rgba" : "\\bat_1.rgba")).c_str(), "rb"); int32_t d2[2] = {0, 0};
+                FILE *fp = vpix_fopen((std::string(sf) + (k ? "\\bat_2.rgba" : "\\bat_1.rgba")).c_str(), "rb"); int32_t d2[2] = {0, 0};
                 if (fp && fread(d2, 4, 2, fp) == 2 && d2[0] == 96 && d2[1] == 64) { std::vector<uint32_t> px(96 * 64);
                     if (fread(px.data(), 4, px.size(), fp) == px.size() && VPIX_Render_AddBitmapRGBA(k ? B2 : B1, 96, 64, px.data())) ok++; }
                 if (fp) fclose(fp);
             }
-            if (dm && *dm) { std::vector<uint8_t> d; FILE *fp = fopen(dm, "rb");
+            if (dm && *dm) { std::vector<uint8_t> d; FILE *fp = vpix_fopen(dm, "rb");
                 if (fp) { uint8_t buf[65536]; size_t nr; while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) d.insert(d.end(), buf, buf + nr); fclose(fp); }
                 dact = !d.empty() && VPIX_Render_AddModel(HD, d.data(), d.size()); }
             st2 = ok == 2 ? 1 : -1; lg("HLE: bats %s, pterodactyl %s", st2 == 1 ? "loaded" : "** missing", dact ? "loaded" : "** not loaded (VPIX_DACTYL)");
@@ -4590,7 +4601,7 @@ static void submit_frame() {
         static int tg_state = 0; const uint32_t HTG = 0x7FFF0E03u;
         if (nt > 0 && tg_state == 0) {
             tg_state = -1; const char *dd = getenv("VPIX_DECOR");
-            if (dd && *dd) { std::string fn = std::string(dd) + "\\TARGET.BIN"; std::vector<uint8_t> d; FILE *fp = fopen(fn.c_str(), "rb");
+            if (dd && *dd) { std::string fn = std::string(dd) + "\\TARGET.BIN"; std::vector<uint8_t> d; FILE *fp = vpix_fopen(fn.c_str(), "rb");
                 if (fp) { uint8_t buf[65536]; size_t nr; while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) d.insert(d.end(), buf, buf + nr); fclose(fp); }
                 if (!d.empty() && VPIX_Render_AddModel(HTG, d.data(), d.size())) tg_state = 1; }
             lg("HLE: VPIX_TARGETS %d: %s", nt, tg_state == 1 ? "TARGET.BIN loaded" : "** TARGET.BIN not found (VPIX_DECOR)");
@@ -4606,9 +4617,9 @@ static void submit_frame() {
             const char *gd = getenv("VPIX_GALLERY");
             if (gd && *gd) {
                 std::map<std::string, TType> byname; uint32_t nh = 0x7FFF0E20u;
-                FILE *fi = fopen((std::string(gd) + "\\GAL_INDEX.txt").c_str(), "r"); char nm[64]; float cx, cy, cz, rr;
+                FILE *fi = vpix_fopen((std::string(gd) + "\\GAL_INDEX.txt").c_str(), "r"); char nm[64]; float cx, cy, cz, rr;
                 while (fi && fscanf(fi, "%63s %f %f %f %f", nm, &cx, &cy, &cz, &rr) == 5) {
-                    std::string fn = std::string(gd) + "\\" + nm + ".BIN"; std::vector<uint8_t> d; FILE *fp = fopen(fn.c_str(), "rb");
+                    std::string fn = std::string(gd) + "\\" + nm + ".BIN"; std::vector<uint8_t> d; FILE *fp = vpix_fopen(fn.c_str(), "rb");
                     if (fp) { uint8_t buf[65536]; size_t nr; while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) d.insert(d.end(), buf, buf + nr); fclose(fp); }
                     if (d.empty() || !VPIX_Render_AddModel(nh, d.data(), d.size())) continue;
                     const std::string n = nm;
@@ -4735,7 +4746,7 @@ static void submit_frame() {
         static int ts_state = 0; const uint32_t HSIGN = 0x7FFF1100u, TSIGN = 0x7FFD0200u;
         if (th && *th && ts_state == 0) {
             ts_state = -1;
-            FILE *fp = fopen((std::string(th) + "\\thanks_sign.rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
+            FILE *fp = vpix_fopen((std::string(th) + "\\thanks_sign.rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
             if (fp && fread(wh, 4, 2, fp) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 4096 && wh[1] <= 4096) {
                 std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
                 if (fread(px.data(), 4, px.size(), fp) == px.size() && VPIX_Render_AddTextureRGBA(TSIGN, wh[0], wh[1], px.data())) {
@@ -4827,7 +4838,7 @@ static void submit_frame() {
         static const float front = getenv("VPIX_PROP_FRONT") ? (float)atof(getenv("VPIX_PROP_FRONT")) * 0.0174533f : 0.f;
         struct PM { bool ok = false; float zmin = 0, zmax = 0, ext = 0; };   /* ext: the biggest of its three sizes */
         auto load_bin = [&](const std::string &fn, uint32_t h) {   /* our BIN 0200 (obj2bin.py): vertex count at 56 + ov - 4 */
-            PM pm; std::vector<uint8_t> d; FILE *fp = fopen(fn.c_str(), "rb");
+            PM pm; std::vector<uint8_t> d; FILE *fp = vpix_fopen(fn.c_str(), "rb");
             if (fp) { uint8_t buf[65536]; size_t nr; while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) d.insert(d.end(), buf, buf + nr); fclose(fp); }
             if (d.size() < 80 || !VPIX_Render_AddModel(h, d.data(), d.size())) return pm;
             auto be = [&](size_t o) { return (uint32_t)d[o] << 24 | (uint32_t)d[o + 1] << 16 | (uint32_t)d[o + 2] << 8 | d[o + 3]; };
@@ -4984,7 +4995,7 @@ static void submit_frame() {
             if (const char *bd = getenv("VPIX_BALL_CHASE")) for (int k = 0; k < 8; k++)   /* the critter ball's 8 chunks */
                 if (load_bin(std::string(bd) + "\\BALL_" + std::to_string(k) + ".BIN", 0x7FFF1210u + (uint32_t)k).ok) ball_chunks++;
             if (const char *bd = getenv("VPIX_BALL_CHASE")) {   /* the solid critter ball: a sphere wearing the picture (BALL_TEX.rgba) */
-                FILE *fp = fopen((std::string(bd) + "\\BALL_TEX.rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
+                FILE *fp = vpix_fopen((std::string(bd) + "\\BALL_TEX.rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
                 if (fp && fread(wh, 4, 2, fp) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 2048 && wh[1] <= 2048) {
                     std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
                     if (fread(px.data(), 4, px.size(), fp) == px.size() && VPIX_Render_AddTextureRGBA(0x7FFD0024u, wh[0], wh[1], px.data())) {
@@ -5018,7 +5029,7 @@ static void submit_frame() {
                 lg("HLE: VPIX_HELL %s: devil girl %s, Velvet %s, stage %d", hd, girl.ok ? "loaded" : "** missing", velvet.ok ? "loaded" : "** missing", hell_st);
             }
             if (md && *md) {
-                FILE *fp = fopen((std::string(md) + "\\LAYOUT.TXT").c_str(), "r"); char line[512];
+                FILE *fp = vpix_fopen((std::string(md) + "\\LAYOUT.TXT").c_str(), "r"); char line[512];
                 while (fp && fgets(line, sizeof(line), fp)) { int sc, pq; char k, nm[256];
                     if (sscanf(line, "%d %c %255s %d", &sc, &k, nm, &pq) == 4) ex.push_back({sc, k, nm, pq, PM()}); }
                 if (fp) fclose(fp);
@@ -5043,7 +5054,7 @@ static void submit_frame() {
                    for it"): per gallery (scene 2 on, GATE_<scene>.rgba from make_mallride.py) a curtain wall across the hall with a gold
                    doorway, two lacquered door leaves (DOOR.rgba) and a lit marquee over it. Local: x across (right of the track), y along
                    it, z up from the floor; the doorway 4.8 m wide, 5 m tall. */
-                {   auto rd = [&](const std::string &fn, uint32_t tex) { FILE *fq = fopen(fn.c_str(), "rb"); int32_t wh[2] = {0, 0}; bool ok = false;
+                {   auto rd = [&](const std::string &fn, uint32_t tex) { FILE *fq = vpix_fopen(fn.c_str(), "rb"); int32_t wh[2] = {0, 0}; bool ok = false;
                         if (fq && fread(wh, 4, 2, fq) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 2048 && wh[1] <= 2048) { std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
                             ok = fread(px.data(), 4, px.size(), fq) == px.size() && VPIX_Render_AddTextureRGBA(tex, wh[0], wh[1], px.data()); }
                         if (fq) fclose(fq); return ok; };
@@ -5087,10 +5098,10 @@ static void submit_frame() {
                     /* the NEAR model (Bobby 10-28, like DAC's players: textured face up close, the flat LORES model far off): NEAR_<i>.mesh
                        + NEAR_<i>.rgba from make_mallride.py (bake_texture.py's <name>_near.obj + _tex.png), in the BIN's own space */
                     if (e.pm.ok) {
-                        FILE *fm = fopen((std::string(md) + "\\NEAR_" + std::to_string(i) + ".mesh").c_str(), "rb"), *ft = fopen((std::string(md) + "\\NEAR_" + std::to_string(i) + ".rgba").c_str(), "rb");
+                        FILE *fm = vpix_fopen((std::string(md) + "\\NEAR_" + std::to_string(i) + ".mesh").c_str(), "rb"), *ft = vpix_fopen((std::string(md) + "\\NEAR_" + std::to_string(i) + ".rgba").c_str(), "rb");
                         int32_t nv = 0, nf = 0, wh[2] = {0, 0}; bool ok = fm && ft;
                         /* NEAR_<i>.hires: the hi-res bake (~26k faces, 2048 texture) on the renderer's fast path, shown at any distance */
-                        { FILE *fh = fopen((std::string(md) + "\\NEAR_" + std::to_string(i) + ".hires").c_str(), "rb"); e.hires = fh != NULL; if (fh) fclose(fh); }
+                        { FILE *fh = vpix_fopen((std::string(md) + "\\NEAR_" + std::to_string(i) + ".hires").c_str(), "rb"); e.hires = fh != NULL; if (fh) fclose(fh); }
                         std::vector<float> v; std::vector<VPIX_MeshPoly> ps;
                         if (ok && fread(&nv, 4, 1, fm) == 1 && nv > 0 && nv < 1000000) { v.resize((size_t)nv * 3); ok = fread(v.data(), 4, v.size(), fm) == v.size(); } else ok = false;
                         if (ok) { e.nzmin = 1e30f; e.nzmax = -1e30f; for (int32_t k = 0; k < nv; k++) { e.nzmin = (std::min)(e.nzmin, v[(size_t)k * 3 + 2]); e.nzmax = (std::max)(e.nzmax, v[(size_t)k * 3 + 2]); } }
@@ -5104,7 +5115,7 @@ static void submit_frame() {
                                 ps.push_back(q); }
                         } else ok = false;
                         /* NEAR_<i>.vcol (transfer_colors.py): one colour per vertex, from the good NEAR bake - drawn instead of the texture */
-                        if (ok && e.hires) { FILE *fv = fopen((std::string(md) + "\\NEAR_" + std::to_string(i) + ".vcol").c_str(), "rb"); int32_t nc = 0;
+                        if (ok && e.hires) { FILE *fv = vpix_fopen((std::string(md) + "\\NEAR_" + std::to_string(i) + ".vcol").c_str(), "rb"); int32_t nc = 0;
                             if (fv && fread(&nc, 4, 1, fv) == 1 && nc == nv) { std::vector<uint32_t> vc((size_t)nv);
                                 if (fread(vc.data(), 4, vc.size(), fv) == vc.size()) { for (auto &q : ps) { q.tex = 0; for (int c = 0; c < q.n; c++) q.vcol[c] = vc[q.idx[c]]; }
                                     lg("HLE: VPIX_MALLRIDE %s: vertex colours", e.name.c_str()); } }
@@ -5118,7 +5129,7 @@ static void submit_frame() {
                         if (ok) { e.has_near = true; lg("HLE: VPIX_MALLRIDE %s: %s model (%d verts, %d faces)", e.name.c_str(), e.hires ? "HIRES" : "near", nv, nf); }
                     }
                     if (e.plq >= 0) {   /* the brass plaque on a short post, leaning back, facing -y */
-                        FILE *fq = fopen((std::string(md) + "\\PLQ_" + std::to_string(e.plq) + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
+                        FILE *fq = vpix_fopen((std::string(md) + "\\PLQ_" + std::to_string(e.plq) + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
                         if (fq && fread(wh, 4, 2, fq) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 2048 && wh[1] <= 2048) {
                             std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
                             if (fread(px.data(), 4, px.size(), fq) == px.size() && VPIX_Render_AddTextureRGBA(TPLQ0 + (uint32_t)i, wh[0], wh[1], px.data())) {
@@ -5451,7 +5462,7 @@ static void submit_frame() {
                         const char *extra[6] = {"DM_BIT_32", "DM_BIT_0", "DM_BIT_1", "DM_GUARDS", "DM_WIN", "DM_WIN7"};
                         for (int k = 0; k < 39; k++) {
                             const std::string nm = k <= 32 ? "DM_HP_" + std::to_string(k) : extra[k - 33];
-                            FILE *fp = fopen((std::string(dmd) + "\\" + nm + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
+                            FILE *fp = vpix_fopen((std::string(dmd) + "\\" + nm + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
                             if (fp && fread(wh, 4, 2, fp) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 2048 && wh[1] <= 2048) {
                                 std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
                                 if (fread(px.data(), 4, px.size(), fp) == px.size() && VPIX_Render_AddBitmapRGBA(BDM + (uint32_t)k, wh[0], wh[1], px.data())) { bw[k] = wh[0]; bh[k] = wh[1]; nb++; } }
@@ -5771,7 +5782,7 @@ static void submit_frame() {
                a pair per piece facing across the track (extra ones spread along the pieces), set out once at the start of the stage. */
             static const char *trec = getenv("VPIX_TRACK_RECORD");
             if (trec && *trec) {
-                static FILE *rf = nullptr; static uint64_t lastk = 0; static int nrec = 0; if (!rf) rf = fopen(trec, "w");
+                static FILE *rf = nullptr; static uint64_t lastk = 0; static int nrec = 0; if (!rf) rf = vpix_fopen(trec, "w");
                 float bd = 7000.f * 7000.f; int bi = -1; float bm[3] = {0, 0, 0}; bool bs = false, bl = false;
                 for (size_t i = 0; i < f.inst.size(); i++) { bool st2, ld2; if (!is_track(f.inst[i].handle, &st2, &ld2)) continue;
                     const VPIX_Instance &tp = f.inst[i]; float m[3]; for (int c = 0; c < 3; c++) m[c] = tp.T[c] + (st2 ? tp.R[1][c] * 4500.f : 0.f);
@@ -5805,16 +5816,16 @@ static void submit_frame() {
             static const char *rooms_f = getenv("VPIX_MUSEUM_ROOMS"), *track_f = getenv("VPIX_TRACK_FILE");
             static bool rooms_mode = false;
             if (slots.empty() && rooms_f && *rooms_f && track_f && *track_f && !(trec && *trec)) {
-                std::vector<std::array<float, 3>> pc; { FILE *fp = fopen(track_f, "r"); int n, s, l; float x, y, z;
+                std::vector<std::array<float, 3>> pc; { FILE *fp = vpix_fopen(track_f, "r"); int n, s, l; float x, y, z;
                     if (fp) { while (fscanf(fp, "%d %f %f %f %d %d", &n, &x, &y, &z, &s, &l) == 6) pc.push_back({x, y, z}); fclose(fp); } }
                 museum_line = pc;
-                std::map<int, std::pair<int, int>> rr; { FILE *fp = fopen(rooms_f, "r"); char ln[256];
+                std::map<int, std::pair<int, int>> rr; { FILE *fp = vpix_fopen(rooms_f, "r"); char ln[256];
                     if (fp) { while (fgets(ln, sizeof(ln), fp)) { int sc, a, b; if (ln[0] != '#' && sscanf(ln, "%d %d %d", &sc, &a, &b) == 3) rr[sc] = {a, b}; } fclose(fp); } }
                 bool ok = pc.size() > 2 && !rr.empty();
                 /* VPIX_MUSEUM_PLACE (museum_place.txt, gen_museum_place.py, Bobby 10-30 "do each by hand"): each exhibit's own spot
                    "index pos side lat turn" (pieces along, -1/+1, mm from the centre line, degrees toward the cart) */
                 struct Pl { float pos, side, lat, turn, wid = 0.f; }; std::map<int, Pl> place;
-                if (const char *pf = getenv("VPIX_MUSEUM_PLACE")) { FILE *fp = fopen(pf, "r"); char ln[512];
+                if (const char *pf = getenv("VPIX_MUSEUM_PLACE")) { FILE *fp = vpix_fopen(pf, "r"); char ln[512];
                     if (fp) { while (fgets(ln, sizeof(ln), fp)) { int ix; Pl q; if (ln[0] != '#' && sscanf(ln, "%d %f %f %f %f %f", &ix, &q.pos, &q.side, &q.lat, &q.turn, &q.wid) >= 5) place[ix] = q; } fclose(fp); } }
                 std::vector<Slot> built;
                 for (size_t i0 = 0; ok && i0 < ex.size(); ) {
@@ -6045,7 +6056,7 @@ static void submit_frame() {
                 if (ohs == 0) { ohs = -1;
                     if (ohd && *ohd) {
                         int nt = 0; const char *tn[3] = {"GRID", "ORB", "ARCH"};
-                        for (int k = 0; k < 3; k++) { FILE *fp = fopen((std::string(ohd) + "\\" + tn[k] + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
+                        for (int k = 0; k < 3; k++) { FILE *fp = vpix_fopen((std::string(ohd) + "\\" + tn[k] + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0};
                             if (fp && fread(wh, 4, 2, fp) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 2048 && wh[1] <= 2048) { std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
                                 if (fread(px.data(), 4, px.size(), fp) == px.size() && VPIX_Render_AddTextureRGBA(TGRID + (uint32_t)k, wh[0], wh[1], px.data())) nt++; }
                             if (fp) fclose(fp); }
@@ -6418,7 +6429,7 @@ static void submit_frame() {
                     const char *ed = getenv("VPIX_ENDING");
                     if (ed && *ed) {
                         auto rd_rgba = [&](const char *n, uint32_t h, bool bitmap) -> int {
-                            FILE *fp = fopen((std::string(ed) + "\\" + n + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0}; bool ok = false;
+                            FILE *fp = vpix_fopen((std::string(ed) + "\\" + n + ".rgba").c_str(), "rb"); int32_t wh[2] = {0, 0}; bool ok = false;
                             if (fp && fread(wh, 4, 2, fp) == 2 && wh[0] > 0 && wh[1] > 0 && wh[0] <= 2048 && wh[1] <= 2048) { std::vector<uint32_t> px((size_t)wh[0] * wh[1]);
                                 ok = fread(px.data(), 4, px.size(), fp) == px.size() && (bitmap ? VPIX_Render_AddBitmapRGBA(h, wh[0], wh[1], px.data()) : VPIX_Render_AddTextureRGBA(h, wh[0], wh[1], px.data())); }
                             if (fp) fclose(fp); return ok ? 1 : 0; };
@@ -6864,7 +6875,7 @@ static void submit_frame() {
         if (pk_on && pk_state == 0) {
             pk_state = -1; const char *dd = getenv("VPIX_DECOR"); int ok = 0;
             if (dd && *dd) for (int k = 0; k < 4; k++) {
-                std::string fn = std::string(dd) + "\\PK_" + std::to_string(k) + ".BIN"; std::vector<uint8_t> d; FILE *fp = fopen(fn.c_str(), "rb");
+                std::string fn = std::string(dd) + "\\PK_" + std::to_string(k) + ".BIN"; std::vector<uint8_t> d; FILE *fp = vpix_fopen(fn.c_str(), "rb");
                 if (fp) { uint8_t buf[65536]; size_t nr; while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) d.insert(d.end(), buf, buf + nr); fclose(fp); }
                 if (!d.empty() && VPIX_Render_AddModel(HPK + k, d.data(), d.size())) ok++;
             }
@@ -7479,7 +7490,7 @@ static uint32_t hle_replace(VHook &h) {
                     if (ghost_sets.size() < dirs.size()) ghost_sets.resize(dirs.size(), std::array<uint32_t, 9>{});
                     for (size_t d = 0; d < dirs.size(); d++) {
                         std::string path = dirs[d] + "\\GHOST" + std::to_string(fr) + ".VST";
-                        std::vector<uint8_t> gd; FILE *fp = fopen(path.c_str(), "rb");
+                        std::vector<uint8_t> gd; FILE *fp = vpix_fopen(path.c_str(), "rb");
                         if (fp) { uint8_t buf[65536]; size_t nr; while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) gd.insert(gd.end(), buf, buf + nr); fclose(fp); }
                         const uint32_t xh = 0x7FFE0000u + (uint32_t)d * 16 + fr;
                         bool gok = !gd.empty() && VPIX_Render_AddBitmap(xh, gd.data(), gd.size());
@@ -7765,7 +7776,7 @@ static uint32_t hle_replace(VHook &h) {
         {   /* VPIX_PPCDUMP=<frame> (dev, SU3000): PowerPC 0's database memory (model objects) -> <log>.ppc0 */
             static const char *pd = getenv("VPIX_PPCDUMP");
             if (pd && frame == strtoul(pd, NULL, 10) && VPIX_Pix3K_Mem(0xC0000000u, 0x800000)) {
-                FILE *f = fopen((log_base + ".ppc0").c_str(), "wb");
+                FILE *f = vpix_fopen((log_base + ".ppc0").c_str(), "wb");
                 if (f) { fwrite(VPIX_Pix3K_Mem(0xC0000000u, 0x800000), 1, 0x800000, f); fclose(f); lg("PPC memory dumped at frame %lu", frame); }
             }
         }
@@ -8242,8 +8253,10 @@ static Bitu vpix_hle_cb(void) {
     auto t0 = std::chrono::steady_clock::now(); Bitu r = vpix_hle_cb_in();
     { const double hd = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() - cap_ms; hook_ms += hd; pace_hook += hd; } cap_ms = 0; return r;
 }
+
 static Bitu vpix_hle_cb_in(void) {
     uint32_t at = (uint32_t)(SegPhys(cs) + reg_eip - 4);
+
     /* VPIX_ARM_POLL can arm before DOS/4GW has applied the fixups: the data reference then still holds the object-relative
        offset. Re-read it on calls until the game's first frame (the relocated value is final by then). */
     static bool dd_final = false;
@@ -8529,7 +8542,7 @@ void VPIX_HLE_Arm(void) {
     if (!hooks_ok) return;
     {   /* hooks/<GAME>.game: hand-written hooks on the game's own code (regen_hooks.sh never touches it) */
         std::string gp(hp); size_t dot = gp.rfind(".hooks");
-        if (dot != std::string::npos) { gp = gp.substr(0, dot) + ".game"; FILE *t = fopen(gp.c_str(), "r"); if (t) { fclose(t); load_hooks(gp.c_str()); } }
+        if (dot != std::string::npos) { gp = gp.substr(0, dot) + ".game"; FILE *t = vpix_fopen(gp.c_str(), "r"); if (t) { fclose(t); load_hooks(gp.c_str()); } }
     }
     {   /* Phantom Freight (dev): Ghost Train v01.00.09 code hooks, only when their feature is on (the prologue check skips other builds).
            GHOST_Fire 0x29AD0 = the fire routine (VPIX_DUAL_GUN: the right gun aims with the controller), GHOST_Place 0x231F0 = the cart
@@ -8575,7 +8588,7 @@ void VPIX_HLE_Arm(void) {
         for (int pass = 0; pass < 2; pass++) {
         const char *xp = getenv("VPIX_PATCH_EXTRA");
         if (pass == 1 && !(xp && *xp)) break;
-        FILE *pf = pass == 1 ? fopen(xp, "r") : dot != std::string::npos ? fopen(pp.c_str(), "r") : NULL;
+        FILE *pf = pass == 1 ? vpix_fopen(xp, "r") : dot != std::string::npos ? vpix_fopen(pp.c_str(), "r") : NULL;
         if (pass == 1) lg("HLE: extra patch file %s %s", xp, pf ? "opened" : "NOT FOUND");
         char line[512];
         while (pf && fgets(line, sizeof(line), pf)) {
@@ -8676,7 +8689,7 @@ static void v1k_music() {
     if (name == "hero") { const char *m = getenv("HERO_MODE"); name = m && !strcmp(m, "glider") ? "hero_glider" : "hero_puzzle"; }
     const std::string fn = std::string(dir) + "/" + name + ".mp3";
     drmp3_config cfg; drmp3_uint64 nf = 0;
-    drmp3_int16 *s16 = drmp3_open_file_and_read_pcm_frames_s16(fn.c_str(), &cfg, &nf, NULL);
+    drmp3_int16 *s16 = drmp3_open_file_and_read_pcm_frames_s16(vpix_resolve(fn).c_str(), &cfg, &nf, NULL);
     if (!s16) { d1k::dl("music: %s not found", fn.c_str()); return; }
     VSound snd; snd.rate = cfg.sampleRate; snd.loop = true; snd.pcm.resize((size_t)nf);
     for (size_t i = 0; i < (size_t)nf; i++) snd.pcm[i] = cfg.channels == 2 ? (int16_t)((s16[i * 2] + s16[i * 2 + 1]) / 2) : s16[i];
@@ -8707,10 +8720,10 @@ void VPIX_HLE_Init(const char *logbase) {
     log_base = logbase;
     if (arm_poll) PIC_AddEvent(arm_poll_ev, 50.0);
     std::string b = logbase;
-    flog = fopen((b + ".calls").c_str(), "w");
+    flog = vpix_fopen((b + ".calls").c_str(), "w");
     keys_init();
     if (getenv("VPIX_PLAY")) CALL_LOG_MAX = 20000;
-    if (!getenv("VPIX_PLAY")) fscene = fopen((b + ".scene").c_str(), "wb");   /* scene snapshots: debugging only */
+    if (!getenv("VPIX_PLAY")) fscene = vpix_fopen((b + ".scene").c_str(), "wb");   /* scene snapshots: debugging only */
     const char *e;
     if ((e = getenv("VPIX_SNAP_EVERY")) != NULL && atoi(e) > 0) snap_every = (unsigned long)atoi(e);
     if ((e = getenv("VPIX_SNAP_MAX")) != NULL && atoi(e) > 0) snap_max = (unsigned long)atoi(e);

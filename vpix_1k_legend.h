@@ -807,7 +807,7 @@ static void make_ctl_from_input(const VPIX_Input &in, float dt) {
     ctl.block = (in.buttons & VPIX_BTN_3) != 0 || ctl.hfw.z > 0.85f;   /* grip, or the sword held upright */
     /* weapons live on your body: touch your belt for the blade, your shoulder for the bow (GamePro 40, Tilt 103 p.41, Amiga Action 31 p.2, Games-X 44 p.13). The trigger takes it. No tracked hand: R or the fourth button cycles (a stand-in, not the original) */
     ctl.draw = -1;
-    if (in.hand.valid) { if (ctl.trig_edge) { V rt = ctl.head.r[0], belt = ctl.eye - V(0, 0, 800) + rt * 180.f, sho = ctl.eye + rt * 220.f - V(0, 0, 200);
+    if (in.hand.valid && in.vr) { if (ctl.trig_edge) { V rt = ctl.head.r[0], belt = ctl.eye - V(0, 0, 800) + rt * 180.f, sho = ctl.eye + rt * 220.f - V(0, 0, 200); /* condition modified by Devil Master, control fix */
             if (len(ctl.hand - belt) < 300.f) ctl.draw = P.weap == 1 ? 0 : 1; else if (len(ctl.hand - sho) < 250.f) ctl.draw = P.weap == 2 ? 0 : 2;
             if (ctl.draw >= 0) ctl.trig_edge = false; } }
     else { static bool cyc_was = false; bool cyc = (in.buttons & VPIX_BTN_4) != 0 || (GetAsyncKeyState('R') & 0x8000) != 0; if (cyc && !cyc_was) ctl.draw = (P.weap + 1) % 3; cyc_was = cyc; }
@@ -1025,7 +1025,7 @@ static void body_step(float dt) {
 
 static void start_round() {
     mons.clear(); sparks.clear(); remains.clear(); fb.on = false; arrow.on = false; P = Pl(); P.hp = hp_max; P.p = V(0, 800, 0); low_open = pile_risen = room3_risen = false; low_t = book_t = 0;
-    { VPIX_Input hi; VPIX_Input_Get(hi); P.weap = (autoplay || !hi.hand.valid) ? 1 : 0; }   /* a tracked hand starts empty and draws from the belt (GamePro 40); Bobby remembers walking in with a sword, so no hand = blade out */
+    { VPIX_Input hi; VPIX_Input_Get(hi); P.weap = (autoplay || !hi.hand.valid || !hi.vr) ? 1 : 0; }   /* a tracked hand starts empty and draws from the belt (GamePro 40); Bobby remembers walking in with a sword, so no hand = blade out */ /* condition modified by Devil Master, control fix in no VR mode */
     remains.push_back(V(900, 11900, Z1));   /* the second pile, beyond the table, t160 */
     if (v1knet::on) { v1knet::begin_round(4); for (int i = 0; i < 4; i++) { rem[i] = Rem(); rem[i].hp = hp_max; } }   /* linked: four seats, the empty ones stay the CPU party */
     allies.clear(); { static const float ax[3] = {-1300, 1200, -300}; static const int lk[3] = {1, 2, 3}; for (int i = 0; i < 3; i++) { Ally a; (void)ax; a.p = V(-5200, 1500, 0); a.look = lk[i]; a.yaw = -1.5708f; a.arrive = 3.f + i * 4.5f; a.walking_in = true; allies.push_back(a); } }   /* they walk in one by one through the big door (t106-t135) */
@@ -1273,7 +1273,7 @@ static void net_send() {
 /* slave: I am a seat in the master's round; my own walking and hands run here, everything else is the master's */
 static void slave_enter() {
     sparks.clear(); mons.clear(); remains.clear(); fb.on = arrow.on = false;
-    { VPIX_Input hi; VPIX_Input_Get(hi); P = Pl(); P.hp = hp_max; P.p = V(0, 800, 0); P.weap = (autoplay || !hi.hand.valid) ? 1 : 0; }
+    { VPIX_Input hi; VPIX_Input_Get(hi); P = Pl(); P.hp = hp_max; P.p = V(0, 800, 0); P.weap = (autoplay || !hi.hand.valid || !hi.vr) ? 1 : 0; }
     chest_open = book_taken = big_open = key_door_open = key_drop = spider_dead = skel_dead = low_open = false; chest_t = big_t = key_door_t = door_t = low_t = book_t = 0; door_state = 0; kills = 0; end_reason = 0;
     for (int g = 0; g < NG; g++) gate_open[g] = false;
     have_off = false; swing_v = 0; sw_have = false; trig_prev = false; walk_off = V(); build_route(); auto_cyc = 0;

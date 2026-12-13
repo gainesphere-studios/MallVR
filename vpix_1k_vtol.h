@@ -686,7 +686,7 @@ struct Ctl { float want = -1.f, sx = 0, sy = 0, lift = 0, lat = 0; bool fire = f
    VR: right thumbstick flies, right trigger cannon, right grip missile (A when the input has it), left trigger forward, left stick click lift, B sink, left stick sideways. Desktop: W/S nose down/up, A/D roll, Shift/Ctrl power, Q/E sideways, Space or left mouse cannon, F missile, Tab afterburner */
 static Ctl vt_controls(const VPIX_Input &in) {
     in_vr = in.vr; Ctl c; float jx = in.joy[0], jy = in.joy[1], lift = in.brake - (in.b2 ? 1.f : 0.f); bool space = false, fkey = false, tab = false;
-#ifdef _WIN32
+#if 1 /* preprocessor condition modified by Devil Master, control fix in no VR mode */
     if (!in.vr) {
         auto key = [](int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; };
         float kx = (key('D') ? 1.f : 0.f) - (key('A') ? 1.f : 0.f), ky = (key('W') ? 1.f : 0.f) - (key('S') ? 1.f : 0.f);

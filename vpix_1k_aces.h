@@ -1171,7 +1171,7 @@ static void tick(Bitu) {
     { static float held = 0; static bool used = false;   /* hold A (menu action) 0.8 s: recentre the seat */
       if (in.start) { held += (float)el; if (held > 0.8f && !used && in.head.valid) { used = true; head_ref = V(in.head.p[0], in.head.p[1], in.head.p[2]); yaw0 = atan2f(-in.head.R[1][0], in.head.R[1][1]); have_ref = true; VPIX_Haptic(2, 0.1f, 0.6f); } }
       else { held = 0; used = false; } }
-#ifdef _WIN32
+#if 1 /* preprocessor condition modified by Devil Master, control fix in no VR mode */
     { static bool was = false; const bool k = !in.vr && (GetAsyncKeyState('C') & 0x8000) != 0; if (k && !was) { chase_on = !chase_on; dl("t=%.1f view: %s", sim_t, chase_on ? "chase" : "cockpit"); } was = k; }
 #endif
     static bool trig_was = false; bool trig = (in.buttons & VPIX_BTN_TRIGGER) != 0 || in.throttle > 0.6f, sel = trig && !trig_was; trig_was = trig;
@@ -1198,7 +1198,7 @@ static void tick(Bitu) {
     else {
         k.jx = in.joy_r[0]; k.jy = in.joy_r[1];   /* Bobby: right thumbstick flies, the left trigger is the throttle */
         float lr = 0.f; if (in.vr) lr = in.brake > 0.1f ? 0.5f : -0.5f; if (in.top) lr += 0.5f; if (in.b2) lr -= 0.5f;   /* Bobby 11-03, VR: left trigger is the throttle, let off and it comes down */
-#ifdef _WIN32
+#if 1
         if (!in.vr) { if (GetAsyncKeyState(VK_SHIFT) & 0x8000) lr += 0.5f; if (GetAsyncKeyState(VK_CONTROL) & 0x8000) lr -= 0.5f; }
 #endif
         k.lever_rate = lr; fire = trig;
